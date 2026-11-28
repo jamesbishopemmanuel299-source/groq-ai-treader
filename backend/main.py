@@ -257,7 +257,8 @@ async def tradingview_webhook(
 
     # TradingView sends syminfo.ticker. Strip exchange prefixes and common perpetual suffixes.
     symbol = alert.symbol.split(":")[-1].upper().replace(".P", "").replace("PERP", "")
-    interval = alert.timeframe
+    tv_intervals = {"1": "1m", "3": "3m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "120": "2h", "240": "4h", "360": "6h", "480": "8h", "720": "12h", "D": "1d", "1D": "1d"}
+    interval = tv_intervals.get(alert.timeframe, alert.timeframe)
     if interval not in ALLOWED_INTERVALS:
         raise HTTPException(status_code=400, detail="Unsupported TradingView timeframe.")
 
@@ -291,8 +292,3 @@ async def tradingview_webhook(
     signal["tradingview_trigger"] = alert.action
     remember_signal(signal, "TradingView webhook")
     return {"received": True, "signal": signal, "analysis_only": True}
-
-
-@app.get("/api/signals/latest")
-async def latest_signals():
-    return {"signals": LATEST_SIGNALS, "count": len(LATEST_SIGNALS), "analysis_only": True}
