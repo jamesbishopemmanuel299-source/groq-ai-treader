@@ -191,6 +191,32 @@ async def scan(symbol: str | None = Query(default=None)):
     return {"signals": results, "count": len(results), "analysis_only": True}
 
 
+
+
+class MT5MarketSnapshot(BaseModel):
+    symbol: str = Field(min_length=3, max_length=24)
+    timeframe: str = "H1"
+    price: float = Field(gt=0)
+    ema9: float = Field(gt=0)
+    ema21: float = Field(gt=0)
+    rsi14: float = Field(ge=0, le=100)
+    atr14: float = Field(gt=0)
+    trend: str
+    change_24h_pct: float = 0.0
+    updated_at: str | None = None
+
+
+@app.post("/api/mt5/analyze")
+async def mt5_analyze(snapshot: MT5MarketSnapshot):
+    """Analyze a snapshot supplied by the MT5 demo Expert Advisor."""
+    if snapshot.symbol.upper() not in {"BTCUSD", "BTCUSD.M", "BTCUSD."}:
+        raise HTTPException(status_code=400, detail="This demo EA endpoint is restricted to BTCUSD symbols.")
+    market = snapshot.model_dump()
+    market["source"] = "BtcDana MT5 terminal"
+    signal = await ask_groq(market)
+    return {"signal": signal, "analysis_only": True}
+
+
 @app.post("/api/webhook")
 async def tradingview_webhook(
     alert: WebhookAlert,
