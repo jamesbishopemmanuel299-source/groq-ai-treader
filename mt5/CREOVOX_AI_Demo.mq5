@@ -20,6 +20,59 @@ int dayOfYear = -1;
 double dayStartEquity = 0;
 bool dailyStop = false;
 
+// Runtime settings; defaults come from EA inputs and may be overridden by XML.
+string gApiBaseUrl;
+double gRiskPercent;
+double gMaxDailyLossPercent;
+int gMaxOpenPositions;
+int gPollSeconds;
+int gMinConfidence;
+
+string XmlTagValue(string xml,string tag)
+{
+   string openTag="<"+tag+">", closeTag="</"+tag+">";
+   int p=StringFind(xml,openTag);
+   if(p<0) return "";
+   p+=StringLen(openTag);
+   int e=StringFind(xml,closeTag,p);
+   if(e<0) return "";
+   return StringSubstr(xml,p,e-p);
+}
+bool LoadXmlConfig()
+{
+   gApiBaseUrl=ApiBaseUrl;
+   gRiskPercent=RiskPercent;
+   gMaxDailyLossPercent=MaxDailyLossPercent;
+   gMaxOpenPositions=MaxOpenPositions;
+   gPollSeconds=PollSeconds;
+   gMinConfidence=MinConfidence;
+   int h=FileOpen("CREOVOX_AI_Demo.xml",FILE_READ|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE)
+   {
+      Print("XML config not found in MQL5/Files. Using EA input defaults.");
+      return true;
+   }
+   string xml="";
+   while(!FileIsEnding(h)) xml+=FileReadString(h)+"\\n";
+   FileClose(h);
+   string v;
+   v=XmlTagValue(xml,"ApiBaseUrl"); if(v!="") gApiBaseUrl=v;
+   v=XmlTagValue(xml,"RiskPercent"); if(v!="") gRiskPercent=StringToDouble(v);
+   v=XmlTagValue(xml,"MaxDailyLossPercent"); if(v!="") gMaxDailyLossPercent=StringToDouble(v);
+   v=XmlTagValue(xml,"MaxOpenPositions"); if(v!="") gMaxOpenPositions=(int)StringToInteger(v);
+   v=XmlTagValue(xml,"PollSeconds"); if(v!="") gPollSeconds=(int)StringToInteger(v);
+   v=XmlTagValue(xml,"MinConfidence"); if(v!="") gMinConfidence=(int)StringToInteger(v);
+   if(gRiskPercent<=0 || gMaxDailyLossPercent<=0 || gMaxOpenPositions<1 ||
+      gPollSeconds<15 || gMinConfidence<0 || gMinConfidence>100 ||
+      StringFind(gApiBaseUrl,"https://")!=0)
+   {
+      Print("Invalid XML settings. EA initialization stopped.");
+      return false;
+   }
+   Print("CREOVOX XML settings loaded successfully.");
+   return true;
+}
+
 string JsonNumber(string body, string key)
 {
    string token = "\""+key+"\":";
@@ -68,7 +121,7 @@ void UpdateDailyGuard()
    if(dayStartEquity>0)
    {
       double lossPct=(dayStartEquity-AccountInfoDouble(ACCOUNT_EQUITY))/dayStartEquity*100.0;
-      if(lossPct>=MaxDailyLossPercent) dailyStop=true;
+      if(lossPct>=gMaxDailyLossPercent) dailyStop=true;
    }
 }
 int CountMyPositions()
@@ -111,7 +164,7 @@ double NormalizeVolume(string symbol,double lots)
 double CalculateLots(string symbol,double entry,double sl)
 {
    double equity=AccountInfoDouble(ACCOUNT_EQUITY);
-   double riskMoney=equity*RiskPercent/100.0;
+   double riskMoney=equity*gRiskPercent/100.0;
    double tickSize=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE);
    double tickValue=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE_LOSS);
    if(tickValue<=0) tickValue=SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_VALUE);
@@ -212,7 +265,7 @@ void AnalyzeSymbol(string symbol)
    string headers="Content-Type: application/json\r\n";
    string responseHeaders;
    ResetLastError();
-   int status=WebRequest("POST",ApiBaseUrl+"/api/mt5/analyze",headers,45000,data,result,responseHeaders);
+   int status=WebRequest("POST",gApiBaseUrl+"/api/mt5/analyze",headers,45000,data,result,responseHeaders);
    if(status!=200)
    {
       Print(symbol," CREOVOX API failed. HTTP=",status," error=",GetLastError());
@@ -227,12 +280,12 @@ void AnalyzeSymbol(string symbol)
    double tp2=ReadNum(body,"take_profit_2");
    double tp3=ReadNum(body,"take_profit_3");
    if(action!="BUY" && action!="SELL") { Print(symbol," AI decision: WAIT."); return; }
-   if(confidence<MinConfidence || sl<=0 || tp1<=0 || tp2<=0 || tp3<=0)
+   if(confidence<gMinConfidence || sl<=0 || tp1<=0 || tp2<=0 || tp3<=0)
    {
       Print(symbol," signal rejected: confidence or price levels invalid.");
       return;
    }
-   if(CountMyPositions()>=MaxOpenPositions) { Print("Maximum open CREOVOX positions reached."); return; }
+   if(CountMyPositions()>=gMaxOpenPositions) { Print("Maximum open CREOVOX positions reached."); return; }
    double ask=SymbolInfoDouble(symbol,SYMBOL_ASK);
    double bid=SymbolInfoDouble(symbol,SYMBOL_BID);
    double current=(action=="BUY"?ask:bid);
@@ -281,7 +334,7 @@ void OnTimer()
    int total=SymbolsTotal(true);
    for(int i=0;i<total;i++)
    {
-      if(CountMyPositions()>=MaxOpenPositions) break;
+      if(CountMyPositions()>=gMaxOpenPositions) break;
       string symbol=SymbolName(i,true);
       if(symbol!="") AnalyzeSymbol(symbol);
    }
@@ -289,9 +342,9 @@ void OnTimer()
 int OnInit()
 {
    if(!IsDemoAccount()) { Print("Initialization blocked: demo account required."); return INIT_FAILED; }
-   if(RiskPercent<=0 || MaxDailyLossPercent<=0 || MaxOpenPositions<1) return INIT_PARAMETERS_INCORRECT;
+   if(!LoadXmlConfig()) return INIT_PARAMETERS_INCORRECT;
    trade.SetExpertMagicNumber(MagicNumber);
-   EventSetTimer(MathMax(15,PollSeconds));
+   EventSetTimer(MathMax(15,gPollSeconds));
    UpdateDailyGuard();
    Print("CREOVOX multi-market demo EA started. Scanning all visible Market Watch symbols.");
    Print("Add the Render URL to MT5 Tools > Options > Expert Advisors > Allow WebRequest: ",ApiBaseUrl);
