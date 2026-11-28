@@ -22,8 +22,9 @@ SYMBOLS = [s.strip().upper() for s in os.getenv(
 TIMEFRAME = os.getenv("TIMEFRAME", "1h")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 BINANCE_BASE = "https://api.binance.com"
+ALLOWED_INTERVALS = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"}
 
-app = FastAPI(title="CREOVOX AI Market Intelligence", version="1.0.0")
+app = FastAPI(title="CREOVOX AI Market Intelligence", version="2.0.0")
 
 
 class WebhookAlert(BaseModel):
@@ -57,12 +58,16 @@ def rsi(values: list[float], period: int = 14) -> float:
 
 
 async def get_market_data(symbol: str, interval: str) -> dict[str, Any]:
+    if interval not in ALLOWED_INTERVALS:
+        raise HTTPException(status_code=400, detail="Unsupported candle timeframe.")
     url = f"{BINANCE_BASE}/api/v3/klines"
     params = {"symbol": symbol, "interval": interval, "limit": 100}
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.get(url, params=params)
         response.raise_for_status()
         rows = response.json()
+    if not isinstance(rows, list) or len(rows) < 30:
+        raise HTTPException(status_code=502, detail="Insufficient market candles returned.")
     closes = [float(row[4]) for row in rows]
     highs = [float(row[2]) for row in rows]
     lows = [float(row[3]) for row in rows]
@@ -70,44 +75,61 @@ async def get_market_data(symbol: str, interval: str) -> dict[str, Any]:
     fast = ema(closes, 9)
     slow = ema(closes, 21)
     current_rsi = rsi(closes)
-    true_ranges = []
-    for i in range(1, len(rows)):
-        true_ranges.append(max(
-            highs[i] - lows[i],
-            abs(highs[i] - closes[i - 1]),
-            abs(lows[i] - closes[i - 1])
-        ))
+    true_ranges = [
+        max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+        for i in range(1, len(rows))
+    ]
     atr = sum(true_ranges[-14:]) / max(1, len(true_ranges[-14:]))
     trend = "BULLISH" if fast > slow else "BEARISH" if fast < slow else "NEUTRAL"
     return {
-        "symbol": symbol,
-        "timeframe": interval,
-        "price": last,
-        "ema9": fast,
-        "ema21": slow,
-        "rsi14": current_rsi,
-        "atr14": atr,
+        "symbol": symbol, "timeframe": interval, "price": last,
+        "ema9": fast, "ema21": slow, "rsi14": current_rsi, "atr14": atr,
         "trend": trend,
         "change_24h_pct": ((last / closes[-25]) - 1) * 100 if len(closes) >= 25 else 0,
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
 
 
+def make_signal(action: str, market: dict[str, Any], confidence: float, reasoning: str, risk_note: str = "") -> dict[str, Any]:
+    price = float(market["price"])
+    atr = float(market["atr14"])
+    if action not in {"BUY", "SELL"} or atr <= 0 or not math.isfinite(atr):
+        action = "WAIT"
+    if action == "BUY":
+        stop = price - 1.5 * atr
+        targets = [price + 1.5 * atr, price + 3.0 * atr, price + 4.5 * atr]
+    elif action == "SELL":
+        stop = price + 1.5 * atr
+        targets = [price - 1.5 * atr, price - 3.0 * atr, price - 4.5 * atr]
+        if targets[-1] <= 0:
+            action = "WAIT"
+    else:
+        stop, targets = None, [None, None, None]
+    if action == "WAIT":
+        stop, targets = None, [None, None, None]
+    return {
+        "symbol": market["symbol"], "action": action, "entry": price,
+        "stop_loss": stop, "take_profit_1": targets[0],
+        "take_profit_2": targets[1], "take_profit_3": targets[2],
+        "confidence": round(max(0, min(100, confidence)), 1),
+        "reasoning": reasoning, "risk_note": risk_note or "ATR-based illustrative levels; verify spread, fees and support/resistance.",
+        "market": market, "model": GROQ_MODEL, "created_at": datetime.now(timezone.utc).isoformat(),
+        "analysis_only": True, "risk_reward": "1:1 / 1:2 / 1:3 before fees"
+    }
+
+
 async def ask_groq(market: dict[str, Any]) -> dict[str, Any]:
     if not GROQ_API_KEY:
-        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the server.")
+        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the Render service.")
     system = (
-        "You are CREOVOX AI, a cautious crypto market analyst. Return only valid JSON with keys: "
-        "action (BUY, SELL, or WAIT), entry, stop_loss, take_profit_1, take_profit_2, "
-        "take_profit_3, confidence (0-100), reasoning, risk_note. "
-        "Use the supplied market data only. Do not promise profits. If the setup is unclear, use WAIT. "
-        "For BUY, stop_loss must be below entry and targets above entry. For SELL, stop_loss above "
-        "entry and targets below entry. Use numeric prices."
+        "You are CREOVOX AI, a cautious crypto technical analyst. Return only JSON with keys "
+        "action (BUY, SELL, WAIT), confidence (0-100), reasoning. Use only supplied data. "
+        "BUY is allowed only when EMA9 > EMA21, trend is BULLISH and RSI is 52-68. "
+        "SELL is allowed only when EMA9 < EMA21, trend is BEARISH and RSI is 32-48. "
+        "Otherwise choose WAIT. Do not invent prices, levels, or promise profit."
     )
     body = {
-        "model": GROQ_MODEL,
-        "temperature": 0.2,
-        "max_tokens": 700,
+        "model": GROQ_MODEL, "temperature": 0.1, "max_tokens": 350,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system},
@@ -121,43 +143,30 @@ async def ask_groq(market: dict[str, Any]) -> dict[str, Any]:
             json=body
         )
         if response.status_code >= 400:
-            raise HTTPException(status_code=502, detail=f"Groq API error ({response.status_code}). Check the server key/model settings.")
+            raise HTTPException(status_code=502, detail=f"Groq API error ({response.status_code}). Check GROQ_API_KEY and GROQ_MODEL on Render.")
         data = response.json()
-    raw = data["choices"][0]["message"]["content"]
     try:
-        signal = json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        raise HTTPException(status_code=502, detail="Groq returned invalid JSON.")
-    action = str(signal.get("action", "WAIT")).upper()
-    if action not in {"BUY", "SELL", "WAIT"}:
+        raw = data["choices"][0]["message"]["content"]
+        result = json.loads(raw)
+        action = str(result.get("action", "WAIT")).upper()
+        confidence = float(result.get("confidence", 0))
+        if action not in {"BUY", "SELL", "WAIT"} or not math.isfinite(confidence):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError, IndexError):
+        return make_signal("WAIT", market, 0, "Groq response could not be validated.", "No trade: invalid AI response.")
+    rsi_value = float(market["rsi14"])
+    aligned_buy = market["trend"] == "BULLISH" and market["ema9"] > market["ema21"] and 52 <= rsi_value <= 68
+    aligned_sell = market["trend"] == "BEARISH" and market["ema9"] < market["ema21"] and 32 <= rsi_value <= 48
+    if confidence < 60:
         action = "WAIT"
-    signal["action"] = action
-    signal["symbol"] = market["symbol"]
-    signal["market"] = market
-    signal["model"] = GROQ_MODEL
-    signal["created_at"] = datetime.now(timezone.utc).isoformat()
-    signal["analysis_only"] = True
-    try:
-        entry = float(signal["entry"])
-        stop = float(signal["stop_loss"])
-        tps = [float(signal[f"take_profit_{i}"]) for i in (1, 2, 3)]
-        confidence = float(signal["confidence"])
-        if not all(math.isfinite(x) and x > 0 for x in [entry, stop, *tps]):
-            raise ValueError()
-        if not 0 <= confidence <= 100:
-            raise ValueError()
-        if action == "BUY" and not (stop < entry < tps[0] < tps[1] < tps[2]):
-            raise ValueError()
-        if action == "SELL" and not (stop > entry > tps[0] > tps[1] > tps[2]):
-            raise ValueError()
-    except (KeyError, TypeError, ValueError):
-        signal.update({
-            "action": "WAIT", "entry": market["price"], "stop_loss": None,
-            "take_profit_1": None, "take_profit_2": None, "take_profit_3": None,
-            "confidence": min(50, max(0, float(signal.get("confidence", 0) or 0))),
-            "risk_note": "AI levels failed validation; no actionable setup."
-        })
-    return signal
+    elif action == "BUY" and not aligned_buy:
+        action = "WAIT"
+    elif action == "SELL" and not aligned_sell:
+        action = "WAIT"
+    reasoning = str(result.get("reasoning", "No explanation returned by Groq."))[:700]
+    if action == "WAIT":
+        reasoning = "No confirmed setup: " + reasoning
+    return make_signal(action, market, confidence, reasoning)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -167,12 +176,12 @@ async def dashboard():
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "CREOVOX AI", "groq_configured": bool(GROQ_API_KEY)}
+    return {"status": "ok", "service": "CREOVOX AI", "groq_configured": bool(GROQ_API_KEY), "version": "2.0.0"}
 
 
 @app.get("/api/config")
 async def config():
-    return {"symbols": SYMBOLS, "timeframe": TIMEFRAME, "model": GROQ_MODEL, "analysis_only": True}
+    return {"symbols": SYMBOLS, "timeframe": TIMEFRAME, "model": GROQ_MODEL, "analysis_only": True, "refresh_seconds": 60}
 
 
 @app.get("/api/scan")
@@ -182,15 +191,12 @@ async def scan(symbol: str | None = Query(default=None)):
     for item in selected[:25]:
         try:
             market = await get_market_data(item, TIMEFRAME)
-            signal = await ask_groq(market)
-            results.append(signal)
+            results.append(await ask_groq(market))
         except httpx.HTTPError:
             results.append({"symbol": item, "action": "ERROR", "error": "Market data provider unavailable."})
         except HTTPException as exc:
             results.append({"symbol": item, "action": "ERROR", "error": exc.detail})
-    return {"signals": results, "count": len(results), "analysis_only": True}
-
-
+    return {"signals": results, "count": len(results), "analysis_only": True, "scanned_at": datetime.now(timezone.utc).isoformat()}
 
 
 class MT5MarketSnapshot(BaseModel):
@@ -208,13 +214,12 @@ class MT5MarketSnapshot(BaseModel):
 
 @app.post("/api/mt5/analyze")
 async def mt5_analyze(snapshot: MT5MarketSnapshot):
-    """Analyze a snapshot supplied by the MT5 demo Expert Advisor."""
+    """Analyze a snapshot supplied by the MT5 Expert Advisor; never places an order."""
     if not snapshot.symbol.upper().startswith("BTCUSD"):
-        raise HTTPException(status_code=400, detail="This demo EA endpoint is restricted to BTCUSD symbols.")
+        raise HTTPException(status_code=400, detail="This endpoint is restricted to BTCUSD symbols.")
     market = snapshot.model_dump()
-    market["source"] = "BtcDana MT5 terminal"
-    signal = await ask_groq(market)
-    return {"signal": signal, "analysis_only": True}
+    market["source"] = "MT5 terminal"
+    return {"signal": await ask_groq(market), "analysis_only": True}
 
 
 @app.post("/api/webhook")
@@ -223,15 +228,15 @@ async def tradingview_webhook(
     x_webhook_secret: str | None = Header(default=None),
     secret: str | None = Query(default=None)
 ):
-    # Header is preferred for server-to-server clients; query parameter supports
-    # TradingView alerts, which generally cannot set arbitrary request headers.
+    if not WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="Set WEBHOOK_SECRET in Render before enabling TradingView webhooks.")
     supplied_secret = x_webhook_secret or secret
-    if WEBHOOK_SECRET and supplied_secret != WEBHOOK_SECRET:
+    if supplied_secret != WEBHOOK_SECRET:
         raise HTTPException(status_code=401, detail="Invalid webhook secret.")
     try:
         market = await get_market_data(alert.symbol, alert.timeframe)
         market["tradingview_alert"] = alert.model_dump()
         signal = await ask_groq(market)
-        return {"received": True, "signal": signal}
+        return {"received": True, "signal": signal, "analysis_only": True}
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail="Unable to retrieve market data.")
