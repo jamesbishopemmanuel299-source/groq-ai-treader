@@ -1,0 +1,18 @@
+//@version=6
+indicator("CREOVOX AI Webhook Alerts", overlay=true)
+fastLen = input.int(9, "Fast EMA")
+slowLen = input.int(21, "Slow EMA")
+rsiLen = input.int(14, "RSI length")
+fast = ta.ema(close, fastLen)
+slow = ta.ema(close, slowLen)
+rsiValue = ta.rsi(close, rsiLen)
+buy = ta.crossover(fast, slow) and rsiValue > 50
+sell = ta.crossunder(fast, slow) and rsiValue < 50
+plot(fast, "EMA 9", color=color.aqua)
+plot(slow, "EMA 21", color=color.orange)
+plotshape(buy, title="BUY", style=shape.labelup, text="BUY", color=color.green, textcolor=color.white, location=location.belowbar)
+plotshape(sell, title="SELL", style=shape.labeldown, text="SELL", color=color.red, textcolor=color.white, location=location.abovebar)
+if buy
+    alert('{"symbol":"' + syminfo.ticker + '","action":"BUY","timeframe":"' + timeframe.period + '","price":' + str.tostring(close) + ',"indicators":{"ema_fast":' + str.tostring(fast) + ',"ema_slow":' + str.tostring(slow) + ',"rsi":' + str.tostring(rsiValue) + '},"source":"TradingView"}', alert.freq_once_per_bar_close)
+if sell
+    alert('{"symbol":"' + syminfo.ticker + '","action":"SELL","timeframe":"' + timeframe.period + '","price":' + str.tostring(close) + ',"indicators":{"ema_fast":' + str.tostring(fast) + ',"ema_slow":' + str.tostring(slow) + ',"rsi":' + str.tostring(rsiValue) + '},"source":"TradingView"}', alert.freq_once_per_bar_close)
