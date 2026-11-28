@@ -24,14 +24,26 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 BINANCE_BASE = "https://api.binance.com"
 ALLOWED_INTERVALS = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"}
 
-app = FastAPI(title="CREOVOX AI Market Intelligence", version="2.0.0")
+app = FastAPI(title="CREOVOX AI Market Intelligence", version="2.1.0")
+LATEST_SIGNALS: list[dict[str, Any]] = []
+
+
+def remember_signal(signal: dict[str, Any], source: str) -> None:
+    signal["signal_source"] = source
+    LATEST_SIGNALS.insert(0, signal)
+    del LATEST_SIGNALS[50:]
 
 
 class WebhookAlert(BaseModel):
-    symbol: str = Field(min_length=3, max_length=24)
+    symbol: str = Field(min_length=3, max_length=40)
     action: str = Field(pattern="^(BUY|SELL|WAIT)$")
     timeframe: str = "1h"
     price: float | None = None
+    entry: float | None = None
+    stop_loss: float | None = None
+    take_profit_1: float | None = None
+    take_profit_2: float | None = None
+    take_profit_3: float | None = None
     indicators: dict[str, Any] = Field(default_factory=dict)
     source: str = "TradingView"
 
@@ -184,14 +196,24 @@ async def config():
     return {"symbols": SYMBOLS, "timeframe": TIMEFRAME, "model": GROQ_MODEL, "analysis_only": True, "refresh_seconds": 60}
 
 
+@app.get("/api/signals/latest")
+async def latest_signals():
+    return {"signals": LATEST_SIGNALS, "count": len(LATEST_SIGNALS), "analysis_only": True}
+
+
 @app.get("/api/scan")
-async def scan(symbol: str | None = Query(default=None)):
+async def scan(symbol: str | None = Query(default=None), timeframe: str | None = Query(default=None)):
     selected = [symbol.upper()] if symbol else SYMBOLS
+    interval = timeframe or TIMEFRAME
+    if interval not in ALLOWED_INTERVALS:
+        raise HTTPException(status_code=400, detail="Unsupported candle timeframe.")
     results = []
     for item in selected[:25]:
         try:
-            market = await get_market_data(item, TIMEFRAME)
-            results.append(await ask_groq(market))
+            market = await get_market_data(item, interval)
+            signal = await ask_groq(market)
+            remember_signal(signal, "dashboard_scan")
+            results.append(signal)
         except httpx.HTTPError:
             results.append({"symbol": item, "action": "ERROR", "error": "Market data provider unavailable."})
         except HTTPException as exc:
@@ -232,10 +254,45 @@ async def tradingview_webhook(
     supplied_secret = x_webhook_secret or secret
     if supplied_secret != WEBHOOK_SECRET:
         raise HTTPException(status_code=401, detail="Invalid webhook secret.")
+
+    # TradingView sends syminfo.ticker. Strip exchange prefixes and common perpetual suffixes.
+    symbol = alert.symbol.split(":")[-1].upper().replace(".P", "").replace("PERP", "")
+    interval = alert.timeframe
+    if interval not in ALLOWED_INTERVALS:
+        raise HTTPException(status_code=400, detail="Unsupported TradingView timeframe.")
+
+    # Prefer the EMA/RSI/ATR snapshot supplied by Pine Script so symbols from
+    # TradingView do not have to match Binance ticker naming exactly.
+    indicators = alert.indicators or {}
     try:
-        market = await get_market_data(alert.symbol, alert.timeframe)
+        price = float(alert.price)
+        ema_fast = float(indicators["ema_fast"])
+        ema_slow = float(indicators["ema_slow"])
+        rsi_value = float(indicators["rsi"])
+        atr_value = float(indicators["atr"])
+        values = [price, ema_fast, ema_slow, rsi_value, atr_value]
+        if not all(math.isfinite(v) for v in values) or price <= 0 or atr_value <= 0 or not 0 <= rsi_value <= 100:
+            raise ValueError("Invalid indicator snapshot")
+        trend = "BULLISH" if ema_fast > ema_slow else "BEARISH" if ema_fast < ema_slow else "NEUTRAL"
+        market = {
+            "symbol": symbol, "timeframe": interval, "price": price,
+            "ema9": ema_fast, "ema21": ema_slow, "rsi14": rsi_value,
+            "atr14": atr_value, "trend": trend, "change_24h_pct": 0,
+            "source": "TradingView Pine snapshot",
+            "tradingview_alert": alert.model_dump(),
+            "updated_at": datetime.now(timezone.utc).isoformat()
+        }
+    except (TypeError, ValueError, KeyError):
+        # Older Pine alerts may omit ATR or indicator fields; use the market feed as fallback.
+        market = await get_market_data(symbol, interval)
         market["tradingview_alert"] = alert.model_dump()
-        signal = await ask_groq(market)
-        return {"received": True, "signal": signal, "analysis_only": True}
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="Unable to retrieve market data.")
+
+    signal = await ask_groq(market)
+    signal["tradingview_trigger"] = alert.action
+    remember_signal(signal, "TradingView webhook")
+    return {"received": True, "signal": signal, "analysis_only": True}
+
+
+@app.get("/api/signals/latest")
+async def latest_signals():
+    return {"signals": LATEST_SIGNALS, "count": len(LATEST_SIGNALS), "analysis_only": True}
