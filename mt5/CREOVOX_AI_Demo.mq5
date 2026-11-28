@@ -104,8 +104,6 @@ double CalculateLots(double entry,double sl)
 bool GetSnapshot(string &payload)
 {
    double close1=iClose(_Symbol,PERIOD_H1,1);
-   double ema9=iMA(_Symbol,PERIOD_H1,9,0,MODE_EMA,PRICE_CLOSE);
-   double ema21=iMA(_Symbol,PERIOD_H1,21,0,MODE_EMA,PRICE_CLOSE);
    int hFast=iMA(_Symbol,PERIOD_H1,9,0,MODE_EMA,PRICE_CLOSE);
    int hSlow=iMA(_Symbol,PERIOD_H1,21,0,MODE_EMA,PRICE_CLOSE);
    int hRsi=iRSI(_Symbol,PERIOD_H1,14,PRICE_CLOSE);
