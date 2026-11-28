@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CREOVOX_AI_Demo>
+  <Mode>DEMO_ONLY</Mode>
+  <ApiBaseUrl>https://groq-ai-treader.onrender.com</ApiBaseUrl>
+  <RiskPercent>0.25</RiskPercent>
+  <MaxDailyLossPercent>1.0</MaxDailyLossPercent>
+  <MaxOpenPositions>3</MaxOpenPositions>
+  <PollSeconds>30</PollSeconds>
+  <MinConfidence>60</MinConfidence>
+  <ScanTimeframe>PERIOD_H1</ScanTimeframe>
+  <MagicNumber>28112026</MagicNumber>
+  <DeviationPoints>30</DeviationPoints>
+  <Notes>
+    This XML supplies runtime settings for the CREOVOX_AI_Demo.mq5 Expert Advisor.
+    The EA must be attached to an MT5 DEMO account. Never use this file to imply
+    that live trading is enabled. ScanTimeframe, MagicNumber and DeviationPoints
+    remain configurable through the EA Inputs tab.
+  </Notes>
+</CREOVOX_AI_Demo>
