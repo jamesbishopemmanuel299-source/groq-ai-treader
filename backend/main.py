@@ -192,8 +192,15 @@ async def scan(symbol: str | None = Query(default=None)):
 
 
 @app.post("/api/webhook")
-async def tradingview_webhook(alert: WebhookAlert, x_webhook_secret: str | None = Header(default=None)):
-    if WEBHOOK_SECRET and x_webhook_secret != WEBHOOK_SECRET:
+async def tradingview_webhook(
+    alert: WebhookAlert,
+    x_webhook_secret: str | None = Header(default=None),
+    secret: str | None = Query(default=None)
+):
+    # Header is preferred for server-to-server clients; query parameter supports
+    # TradingView alerts, which generally cannot set arbitrary request headers.
+    supplied_secret = x_webhook_secret or secret
+    if WEBHOOK_SECRET and supplied_secret != WEBHOOK_SECRET:
         raise HTTPException(status_code=401, detail="Invalid webhook secret.")
     try:
         market = await get_market_data(alert.symbol, alert.timeframe)
