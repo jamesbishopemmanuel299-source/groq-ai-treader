@@ -209,7 +209,7 @@ class MT5MarketSnapshot(BaseModel):
 @app.post("/api/mt5/analyze")
 async def mt5_analyze(snapshot: MT5MarketSnapshot):
     """Analyze a snapshot supplied by the MT5 demo Expert Advisor."""
-    if snapshot.symbol.upper() not in {"BTCUSD", "BTCUSD.M", "BTCUSD."}:
+    if not snapshot.symbol.upper().startswith("BTCUSD"):
         raise HTTPException(status_code=400, detail="This demo EA endpoint is restricted to BTCUSD symbols.")
     market = snapshot.model_dump()
     market["source"] = "BtcDana MT5 terminal"
