@@ -75,8 +75,8 @@ Safety defaults: 0.25% equity risk per trade, one open position, 1% daily equity
 
 1. Deploy the updated app on Render and copy the service URL.
 2. On Windows, open MT5 and MetaEditor. Copy `mt5/CREOVOX_AI_Demo.mq5` into `MQL5/Experts`, compile it, and attach it to the broker's BTCUSD chart.
-3. In MT5, open Tools → Options → Expert Advisors and add your Render HTTPS URL to **Allow WebRequest for listed URL**. Enable Algo Trading and the EA's Allow Algo Trading option.
-4. Set the EA's `ApiBaseUrl` to your Render service URL. Keep the account on DEMO.
-5. Run on demo and monitor the Experts and Journal tabs. Keep MT5 and the computer running while the EA is active.
+3. Copy `mt5/CREOVOX_AI_Demo.xml` into the terminal data folder's `MQL5/Files` directory (MT5 → File → Open Data Folder). The EA reads API URL, risk, daily-loss cap, position cap, polling interval and minimum confidence from this XML. If the XML is absent, it falls back to the EA Inputs defaults.
+4. In MT5, open Tools → Options → Expert Advisors and add `https://groq-ai-treader.onrender.com` to **Allow WebRequest for listed URL**. Enable Algo Trading and the EA's Allow Algo Trading option.
+5. Attach the EA to a chart, keep the account on DEMO, and confirm the Experts tab reports that XML settings loaded and the Groq API responds. Keep MT5 and the computer running while the EA is active.
 
 The EA is experimental and must be compiled and tested in the MT5 Strategy Tester/demo environment before use. Broker symbol suffixes, contract tick values, minimum volume, execution rules, spreads and stop-distance restrictions may differ. If your broker's symbol is not exactly BTCUSD, update `AllowedSymbol` and the backend allowlist to the exact demo symbol. Never share your MT5 password or account credentials in GitHub or ChatGPT.
