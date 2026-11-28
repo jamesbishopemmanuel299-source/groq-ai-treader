@@ -44,8 +44,8 @@ Open http://127.0.0.1:8000 and http://127.0.0.1:8000/docs.
 
 1. Add `tradingview/creovox_alerts.pine` to TradingView Pine Editor and add it to a chart.
 2. Create an alert and select **Any alert() function call**.
-3. Set webhook URL to `https://YOUR-RENDER-SERVICE.onrender.com/api/webhook`.
-4. TradingView sends JSON. Configure the optional shared secret in the app/backend integration if your alert delivery setup supports custom headers. Do not put a secret in the public alert body.
+3. Set webhook URL to `https://YOUR-RENDER-SERVICE.onrender.com/api/webhook?secret=YOUR_WEBHOOK_SECRET` when `WEBHOOK_SECRET` is configured. Without a secret, use the URL ending in `/api/webhook`.
+4. TradingView sends JSON. The query-string secret is supported because TradingView alerts generally do not provide custom request headers. Treat the webhook URL as sensitive and rotate the secret if it is exposed.
 
 The webhook expects `symbol`, `action`, and optional `timeframe`, `price`, `indicators`, and `source`. It re-fetches current candles from Binance and asks Groq to analyze the market. Note: TradingView ticker names must match Binance symbols (for example BTCUSDT).
 
