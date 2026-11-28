@@ -63,3 +63,20 @@ The webhook expects `symbol`, `action`, and optional `timeframe`, `price`, `indi
 - A scan makes one Groq request per symbol and can take time or incur API usage costs.
 - Verify the model is enabled for your Groq account; change `GROQ_MODEL` if needed.
 - AI outputs are estimates, not guarantees or personalized financial advice. Validate levels independently and use risk controls.
+
+
+## MT5 BtcDana demo bridge (experimental)
+
+The `mt5/CREOVOX_AI_Demo.mq5` Expert Advisor is a **demo-account-only** bridge. It reads BTCUSD H1 indicators from the MT5 terminal, sends them to `POST /api/mt5/analyze`, and can place a demo order using the AI entry/SL/TP1 plan.
+
+Safety defaults: 0.25% equity risk per trade, one open position, 1% daily equity-loss stop, and a hard check that the MT5 account is DEMO. The EA rejects a calculated lot size below the broker minimum instead of rounding up. It does not manage live accounts.
+
+### Setup
+
+1. Deploy the updated app on Render and copy the service URL.
+2. On Windows, open MT5 and MetaEditor. Copy `mt5/CREOVOX_AI_Demo.mq5` into `MQL5/Experts`, compile it, and attach it to the broker's BTCUSD chart.
+3. In MT5, open Tools → Options → Expert Advisors and add your Render HTTPS URL to **Allow WebRequest for listed URL**. Enable Algo Trading and the EA's Allow Algo Trading option.
+4. Set the EA's `ApiBaseUrl` to your Render service URL. Keep the account on DEMO.
+5. Run on demo and monitor the Experts and Journal tabs. Keep MT5 and the computer running while the EA is active.
+
+The EA is experimental and must be compiled and tested in the MT5 Strategy Tester/demo environment before use. Broker symbol suffixes, contract tick values, minimum volume, execution rules, spreads and stop-distance restrictions may differ. If your broker's symbol is not exactly BTCUSD, update `AllowedSymbol` and the backend allowlist to the exact demo symbol. Never share your MT5 password or account credentials in GitHub or ChatGPT.
