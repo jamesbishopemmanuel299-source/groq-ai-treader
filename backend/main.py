@@ -122,11 +122,11 @@ async def ask_groq(market: dict[str, Any]) -> dict[str, Any]:
     if not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the Render service.")
     system = (
-        "You are CREOVOX AI, a cautious crypto technical analyst. Return only JSON with keys "
-        "action (BUY, SELL, WAIT), confidence (0-100), reasoning. Use only supplied data. "
+        "You are CREOVOX AI, a cautious multi-asset technical analyst for instruments supplied by a connected MT5 broker, including forex, metals, indices, energy, shares, CFDs and crypto. Return only JSON with keys "
+        "action (BUY, SELL, WAIT), confidence (0-100), reasoning. Use only supplied snapshot data. "
         "BUY is allowed only when EMA9 > EMA21, trend is BULLISH and RSI is 52-68. "
         "SELL is allowed only when EMA9 < EMA21, trend is BEARISH and RSI is 32-48. "
-        "Otherwise choose WAIT. Do not invent prices, levels, or promise profit."
+        "Otherwise choose WAIT. Do not assume the instrument is crypto. Do not invent prices, levels, or promise profit."
     )
     body = {
         "model": GROQ_MODEL, "temperature": 0.1, "max_tokens": 350,
@@ -214,12 +214,11 @@ class MT5MarketSnapshot(BaseModel):
 
 @app.post("/api/mt5/analyze")
 async def mt5_analyze(snapshot: MT5MarketSnapshot):
-    """Analyze a snapshot supplied by the MT5 Expert Advisor; never places an order."""
-    if not snapshot.symbol.upper().startswith("BTCUSD"):
-        raise HTTPException(status_code=400, detail="This endpoint is restricted to BTCUSD symbols.")
+    """Analyze any symbol supplied by the connected MT5 terminal; order execution stays in the demo EA."""
     market = snapshot.model_dump()
-    market["source"] = "MT5 terminal"
-    return {"signal": await ask_groq(market), "analysis_only": True}
+    market["source"] = "MT5 Market Watch"
+    signal = await ask_groq(market)
+    return {**signal, "analysis_only": True, "execution": "MT5 demo EA only"}
 
 
 @app.post("/api/webhook")
