@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CREOVOX AI | Crypto Intelligence</title>
+<style>
+:root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--line:#24324a;--muted:#91a0b8;--text:#edf3ff;--green:#35d39a;--red:#ff6b78;--blue:#75a7ff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#142642 0,#080d18 55%);color:var(--text);font:15px Inter,system-ui,Arial,sans-serif}
+main{max-width:1180px;margin:auto;padding:28px 18px 60px}.top{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}
+.brand{font-size:23px;font-weight:800;letter-spacing:.08em}.brand span{color:var(--green)}.sub{color:var(--muted);margin-top:5px}
+button{background:var(--green);color:#06140f;border:0;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer}button:disabled{opacity:.5}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:25px 0}.stat,.card{background:linear-gradient(145deg,#121e32,#0e1727);border:1px solid var(--line);border-radius:16px;padding:18px}.stat small,.muted{color:var(--muted)}.stat strong{display:block;font-size:22px;margin-top:8px}
+h2{font-size:17px;margin:0 0 15px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:13px}.coin{display:flex;justify-content:space-between;align-items:start}.symbol{font-weight:800;font-size:17px}.price{font-size:21px;font-weight:800;margin:13px 0 5px}.pill{display:inline-block;padding:5px 9px;border-radius:99px;font-size:11px;font-weight:800;background:#29344a}.BUY{color:var(--green);background:#123a30}.SELL{color:var(--red);background:#401e2b}.WAIT{color:#f2ca73;background:#3c321b}
+.levels{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:13px}.levels div{background:#0a1322;padding:9px;border-radius:8px}.levels small{display:block;color:var(--muted);font-size:10px}.reason{color:#c0cbe0;font-size:13px;line-height:1.5;margin-top:13px}.footer{color:var(--muted);font-size:12px;margin-top:22px;line-height:1.6}.status{color:var(--muted);margin:16px 0}.error{color:var(--red)}@media(max-width:600px){.stats{grid-template-columns:1fr}.stat strong{font-size:19px}}
+</style></head>
+<body><main>
+<div class="top"><div><div class="brand">CREOVOX <span>AI</span></div><div class="sub">Crypto market intelligence · Groq AI analysis</div></div><button id="scan">Scan market</button></div>
+<div class="stats"><div class="stat"><small>AI MODEL</small><strong id="model">Loading…</strong></div><div class="stat"><small>WATCHLIST</small><strong id="count">—</strong></div><div class="stat"><small>MODE</small><strong>Analysis only</strong></div></div>
+<div class="top"><h2>Latest AI signals</h2><span class="muted" id="updated">Waiting for scan</span></div>
+<div class="status" id="status">Connects to public Binance market data and Groq. Press Scan market to begin.</div>
+<div class="cards" id="cards"></div>
+<div class="footer">Signals are informational estimates, not financial advice or guarantees. Crypto is volatile. Always verify levels and manage risk. This app does not connect to exchanges or place trades. API keys must remain in Render environment variables.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=v=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString(undefined,{maximumFractionDigits:6});
+async function loadConfig(){try{const r=await fetch('/api/config');const d=await r.json();$('model').textContent=d.model;$('count').textContent=d.symbols.length+' pairs'}catch(e){$('status').textContent='Could not load app configuration.'}}
+function card(s){const m=s.market||{};return `<article class="card"><div class="coin"><div><div class="symbol">${s.symbol||'—'}</div><div class="muted">${m.timeframe||'—'} · ${m.trend||'Market data unavailable'}</div></div><span class="pill ${s.action}">${s.action||'ERROR'}</span></div><div class="price">${fmt(m.price)}</div><div class="muted">RSI 14: ${fmt(m.rsi14)} · 24h: ${fmt(m.change_24h_pct)}%</div><div class="levels"><div><small>ENTRY</small>${fmt(s.entry)}</div><div><small>STOP LOSS</small>${fmt(s.stop_loss)}</div><div><small>TAKE PROFIT 1</small>${fmt(s.take_profit_1)}</div><div><small>TAKE PROFIT 2</small>${fmt(s.take_profit_2)}</div><div><small>TAKE PROFIT 3</small>${fmt(s.take_profit_3)}</div><div><small>CONFIDENCE</small>${fmt(s.confidence)}%</div></div><div class="reason">${s.reasoning||s.error||s.risk_note||'No analysis details returned.'}</div></article>`}
+async function scan(){const b=$('scan');b.disabled=true;b.textContent='Scanning…';$('status').textContent='Fetching market data and requesting Groq analysis…';try{const r=await fetch('/api/scan');const d=await r.json();if(!r.ok)throw Error(d.detail||'Scan failed');$('cards').innerHTML=d.signals.map(card).join('');$('updated').textContent='Updated '+new Date().toLocaleTimeString();$('status').textContent='Scanned '+d.count+' pairs. Signals are analysis-only.';if(d.signals.every(x=>x.action==='ERROR'))$('status').className='status error'}catch(e){$('status').textContent=e.message;$('status').className='status error'}finally{b.disabled=false;b.textContent='Scan market'}}
+$('scan').addEventListener('click',scan);loadConfig();
+</script></body></html>
