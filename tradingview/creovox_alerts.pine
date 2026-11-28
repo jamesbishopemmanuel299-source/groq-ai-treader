@@ -1,26 +1,37 @@
 //@version=6
-indicator("CREOVOX AI GPT-OSS 120B Signals + TP/SL", overlay=true, max_labels_count=500)
+indicator("CREOVOX AI GPT-OSS 120B Signals + Auto TP/SL Alerts", overlay=true, max_labels_count=500)
 
-// Keep the original 9 / 21 / 14 defaults.
+// CREOVOX AI — TradingView signal indicator.
+// Alerts send analysis data to Render; this script does NOT place broker orders.
+
+// INPUTS
 fastLen = input.int(9, "Fast EMA", minval=1)
 slowLen = input.int(21, "Slow EMA", minval=1)
-rsiLen = input.int(14, "RSI length", minval=1)
-atrLen = input.int(14, "ATR length", minval=1)
-slAtrMult = input.float(1.5, "Stop Loss (ATR)", minval=0.1, step=0.1)
+rsiLen = input.int(14, "RSI Period", minval=1)
+atrLen = input.int(14, "ATR Period", minval=1)
+slAtrMult = input.float(1.5, "Stop Loss ATR multiplier", minval=0.1, step=0.1)
 tp1R = input.float(1.0, "TP1 risk multiple", minval=0.1, step=0.1)
 tp2R = input.float(2.0, "TP2 risk multiple", minval=0.1, step=0.1)
 tp3R = input.float(3.0, "TP3 risk multiple", minval=0.1, step=0.1)
-showLevels = input.bool(true, "Show Entry / SL / TP levels")
+rsiBuyMin = input.float(50, "BUY minimum RSI", minval=0, maxval=100)
+rsiSellMax = input.float(50, "SELL maximum RSI", minval=0, maxval=100)
+showLevels = input.bool(true, "Show Entry / TP / SL")
+showSignalLabels = input.bool(true, "Show BUY / SELL labels")
 
-// Indicators and confirmed-bar signals.
+// INDICATORS
 fast = ta.ema(close, fastLen)
 slow = ta.ema(close, slowLen)
 rsiValue = ta.rsi(close, rsiLen)
 atrValue = ta.atr(atrLen)
-buySignal = ta.crossover(fast, slow) and rsiValue > 50
-sellSignal = ta.crossunder(fast, slow) and rsiValue < 50
 
-// Active signal state. These are indicator levels, not broker orders.
+// CONFIRMED-CANDLE SIGNALS (avoid intrabar repainting)
+rawBuy = ta.crossover(fast, slow) and rsiValue > rsiBuyMin
+rawSell = ta.crossunder(fast, slow) and rsiValue < rsiSellMax
+buySignal = barstate.isconfirmed and rawBuy and atrValue > 0
+sellSignal = barstate.isconfirmed and rawSell and atrValue > 0
+newTrade = buySignal or sellSignal
+
+// ACTIVE SIGNAL LEVELS
 var int direction = 0
 var float entryPrice = na
 var float stopPrice = na
@@ -29,13 +40,10 @@ var float tp2Price = na
 var float tp3Price = na
 var bool tp1Done = false
 var bool tp2Done = false
-
-newBuy = barstate.isconfirmed and buySignal and atrValue > 0
-newSell = barstate.isconfirmed and sellSignal and atrValue > 0
-newTrade = newBuy or newSell
+var bool tp3Done = false
 
 if newTrade
-    direction := newBuy ? 1 : -1
+    direction := buySignal ? 1 : -1
     entryPrice := close
     riskDistance = atrValue * slAtrMult
     stopPrice := entryPrice - direction * riskDistance
@@ -44,9 +52,10 @@ if newTrade
     tp3Price := entryPrice + direction * riskDistance * tp3R
     tp1Done := false
     tp2Done := false
+    tp3Done := false
 
-// Detect target/stop touches. If SL and a target are touched in the same
-// candle, report SL first because intrabar order cannot be known from OHLC.
+// TARGET / STOP TOUCHES. If stop and target occur in the same candle,
+// stop is given priority because OHLC candles cannot reveal intrabar order.
 stopTouched = direction == 1 ? low <= stopPrice : direction == -1 ? high >= stopPrice : false
 tp1Touched = direction == 1 ? high >= tp1Price : direction == -1 ? low <= tp1Price : false
 tp2Touched = direction == 1 ? high >= tp2Price : direction == -1 ? low <= tp2Price : false
@@ -54,8 +63,8 @@ tp3Touched = direction == 1 ? high >= tp3Price : direction == -1 ? low <= tp3Pri
 
 slHit = barstate.isconfirmed and direction != 0 and stopTouched
 tp1Hit = barstate.isconfirmed and direction != 0 and not tp1Done and tp1Touched and not stopTouched
-tp2Hit = barstate.isconfirmed and direction != 0 and not tp2Done and tp2Touched and not stopTouched
-tp3Hit = barstate.isconfirmed and direction != 0 and tp3Touched and not stopTouched
+tp2Hit = barstate.isconfirmed and direction != 0 and tp1Done and not tp2Done and tp2Touched and not stopTouched
+tp3Hit = barstate.isconfirmed and direction != 0 and tp2Done and not tp3Done and tp3Touched and not stopTouched
 
 if tp1Hit
     tp1Done := true
@@ -64,38 +73,56 @@ if tp2Hit
     tp2Done := true
     label.new(bar_index, tp2Price, "TP2 HIT", style=label.style_label_left, color=color.green, textcolor=color.white)
 if tp3Hit
+    tp3Done := true
     label.new(bar_index, tp3Price, "TP3 HIT", style=label.style_label_left, color=color.lime, textcolor=color.black)
     direction := 0
 if slHit
     label.new(bar_index, stopPrice, "STOP LOSS HIT", style=label.style_label_left, color=color.red, textcolor=color.white)
     direction := 0
 
-// Entry labels.
-if newBuy
+// SIGNAL LABELS
+if showSignalLabels and buySignal
     label.new(bar_index, low, "BUY", style=label.style_label_up, color=color.green, textcolor=color.white)
-if newSell
+if showSignalLabels and sellSignal
     label.new(bar_index, high, "SELL", style=label.style_label_down, color=color.red, textcolor=color.white)
 
-// Moving averages and active trade levels.
-plot(fast, "EMA 9", color=color.aqua, linewidth=2)
-plot(slow, "EMA 21", color=color.orange, linewidth=2)
+// CHART PLOTS
+plot(fast, "EMA Fast", color=color.aqua, linewidth=2)
+plot(slow, "EMA Slow", color=color.orange, linewidth=2)
 plot(showLevels and direction != 0 ? entryPrice : na, "ENTRY", color=color.white, linewidth=2, style=plot.style_linebr)
 plot(showLevels and direction != 0 ? stopPrice : na, "STOP LOSS", color=color.red, linewidth=2, style=plot.style_linebr)
 plot(showLevels and direction != 0 ? tp1Price : na, "TAKE PROFIT 1", color=color.lime, linewidth=2, style=plot.style_linebr)
 plot(showLevels and direction != 0 ? tp2Price : na, "TAKE PROFIT 2", color=color.green, linewidth=2, style=plot.style_linebr)
 plot(showLevels and direction != 0 ? tp3Price : na, "TAKE PROFIT 3", color=color.blue, linewidth=2, style=plot.style_linebr)
 
-// Webhook-compatible entry alert. The backend accepts indicator metadata
-// and independently performs its Groq analysis; it does not execute trades.
+// Render backend accepts Binance-style interval names. Some TradingView
+// chart periods (e.g. "60") need mapping to API interval names.
+apiTimeframe = timeframe.period == "1" ? "1m" :
+     timeframe.period == "3" ? "3m" :
+     timeframe.period == "5" ? "5m" :
+     timeframe.period == "15" ? "15m" :
+     timeframe.period == "30" ? "30m" :
+     timeframe.period == "60" ? "1h" :
+     timeframe.period == "120" ? "2h" :
+     timeframe.period == "240" ? "4h" :
+     timeframe.period == "360" ? "6h" :
+     timeframe.period == "480" ? "8h" :
+     timeframe.period == "720" ? "12h" :
+     timeframe.period == "D" ? "1d" : timeframe.period
+
+// JSON WEBHOOK ALERTS
+// Configure TradingView's webhook URL as:
+// https://groq-ai-treader.onrender.com/api/webhook?secret=YOUR_WEBHOOK_SECRET
+// Keep YOUR_WEBHOOK_SECRET private; never paste it into this public script.
 if newTrade
-    actionText = newBuy ? "BUY" : "SELL"
-    payload = "{\"symbol\":\"" + syminfo.ticker + "\",\"action\":\"" + actionText + "\",\"timeframe\":\"" + timeframe.period + "\",\"price\":" + str.tostring(entryPrice, format.mintick) + ",\"indicators\":{\"ema_fast\":" + str.tostring(fast) + ",\"ema_slow\":" + str.tostring(slow) + ",\"rsi\":" + str.tostring(rsiValue) + ",\"atr\":" + str.tostring(atrValue) + ",\"entry\":" + str.tostring(entryPrice, format.mintick) + ",\"stop_loss\":" + str.tostring(stopPrice, format.mintick) + ",\"take_profit_1\":" + str.tostring(tp1Price, format.mintick) + ",\"take_profit_2\":" + str.tostring(tp2Price, format.mintick) + ",\"take_profit_3\":" + str.tostring(tp3Price, format.mintick) + "},\"source\":\"TradingView CREOVOX TP\"}"
+    actionText = buySignal ? "BUY" : "SELL"
+    payload = "{\"symbol\":\"" + syminfo.ticker + "\",\"action\":\"" + actionText + "\",\"timeframe\":\"" + apiTimeframe + "\",\"price\":" + str.tostring(close, format.mintick) + ",\"indicators\":{\"ema_fast\":" + str.tostring(fast, format.mintick) + ",\"ema_slow\":" + str.tostring(slow, format.mintick) + ",\"rsi\":" + str.tostring(rsiValue, "#.##") + ",\"atr\":" + str.tostring(atrValue, format.mintick) + ",\"entry\":" + str.tostring(entryPrice, format.mintick) + ",\"stop_loss\":" + str.tostring(stopPrice, format.mintick) + ",\"take_profit_1\":" + str.tostring(tp1Price, format.mintick) + ",\"take_profit_2\":" + str.tostring(tp2Price, format.mintick) + ",\"take_profit_3\":" + str.tostring(tp3Price, format.mintick) + "},\"source\":\"TradingView CREOVOX AI\"}"
     alert(payload, alert.freq_once_per_bar_close)
 
-// TradingView alert-condition choices for target/stop notifications.
-alertcondition(newBuy, "CREOVOX BUY", "CREOVOX BUY signal confirmed")
-alertcondition(newSell, "CREOVOX SELL", "CREOVOX SELL signal confirmed")
-alertcondition(tp1Hit, "TP1 HIT", "CREOVOX Take Profit 1 reached")
-alertcondition(tp2Hit, "TP2 HIT", "CREOVOX Take Profit 2 reached")
-alertcondition(tp3Hit, "TP3 HIT", "CREOVOX Take Profit 3 reached")
-alertcondition(slHit, "STOP LOSS HIT", "CREOVOX Stop Loss reached")
+// ALERT CONDITIONS
+alertcondition(buySignal, "CREOVOX BUY", "CREOVOX BUY signal confirmed")
+alertcondition(sellSignal, "CREOVOX SELL", "CREOVOX SELL signal confirmed")
+alertcondition(tp1Hit, "CREOVOX TP1 HIT", "CREOVOX TP1 reached")
+alertcondition(tp2Hit, "CREOVOX TP2 HIT", "CREOVOX TP2 reached")
+alertcondition(tp3Hit, "CREOVOX TP3 HIT", "CREOVOX TP3 reached")
+alertcondition(slHit, "CREOVOX STOP LOSS HIT", "CREOVOX Stop Loss reached")
